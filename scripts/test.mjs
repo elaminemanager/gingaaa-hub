@@ -34,11 +34,13 @@ const tt = [{ id: 'tt1', video_description: `${LONG} #fyp`, create_time: Date.pa
 const yt = `<feed><entry><yt:videoId>yt1</yt:videoId><title>Créer du contenu avec son téléphone &amp; trois outils</title><published>2026-11-11T08:00:00+00:00</published><media:group><media:description>Trois applications testées pour écrire, monter et sous-titrer.</media:description></media:group></entry></feed>`;
 
 const calls = [];
+let page2Calls = 0;
 globalThis.fetch = async (url, opts = {}) => {
   url = String(url); calls.push(url);
   const json = (data) => new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
   if (url.includes('youtube.com/feeds')) return new Response(yt, { status: 200 });
-  if (url.startsWith('https://graph.facebook.com/17841419212294972/media') && url.includes('access_token=EAtest')) return json({ data: ig });
+  if (url.startsWith('https://graph.facebook.com/17841419212294972/media') && url.includes('access_token=EAtest')) return json({ data: ig, paging: { next: 'https://graph.facebook.com/page2?after=x' } });
+  if (url.startsWith('https://graph.facebook.com/page2')) { page2Calls++; return json({ data: [{ id: 'ig5', caption: 'Ancienne publication retrouvée par le rattrapage #sport', media_type: 'IMAGE', media_url: 'https://cdn.test/ig5.jpg', permalink: 'https://www.instagram.com/p/EEE/', timestamp: day(5) }] }); }
   if (url.startsWith('https://graph.instagram.com/me/media') && url.includes('access_token=IGold')) return json({ data: ig });
   if (url.includes('/2/posts')) return json({ data: fb });
   if (url.includes('oauth/token')) return json({ access_token: 'a', refresh_token: 'r2' });
@@ -56,11 +58,12 @@ const exists = (rel) => access(join(root, rel)).then(() => true, () => false);
 // 1. Premier passage : dédoublonnage, exclusions, repartages ignorés.
 let res = await fetcher.run();
 let store = await load();
-assert.equal(store.items.length, 3, 'thieb fusionné + clip + vidéo YouTube');
+assert.equal(store.items.length, 4, 'thieb fusionné + clip + vidéo YouTube + publication rattrapée en page 2');
+assert.ok(store.items.some((i) => i.id === 'instagram_ig5'), 'rattrapage : la deuxième page est lue quand rien n\'est encore connu');
 const thieb = store.items.find((i) => i.caption.includes('thiéboudienne'));
 assert.deepEqual(thieb.sources.map((s) => s.network).sort(), ['facebook', 'instagram', 'tiktok'], 'une seule fiche pour trois réseaux');
 assert.ok(!store.items.some((i) => /concours|nohub|Repartage/i.test(i.caption)), 'exclusions appliquées');
-assert.equal(res.added, 3); assert.equal(res.merged, 2);
+assert.equal(res.added, 4); assert.equal(res.merged, 2); assert.equal(page2Calls, 1);
 assert.ok(await exists(thieb.cover), 'image de couverture enregistrée');
 assert.equal(await readFile(join(root, '.rotated/TIKTOK_REFRESH_TOKEN'), 'utf8'), 'r2', 'nouveau jeton TikTok mis de côté');
 
@@ -98,6 +101,7 @@ assert.ok(map.includes(t.slug) && !map.includes(clip.slug), 'plan du site : page
 // 5. Deuxième passage : rien en double, puis suppression synchronisée.
 res = await fetcher.run();
 assert.equal(res.added + res.merged + res.removed, 0, 'passage identique sans effet');
+assert.equal(page2Calls, 1, 'pas de rattrapage quand la première page contient déjà des publications connues');
 ig = ig.filter((m) => m.id !== 'ig4');
 res = await fetcher.run();
 store = await load();

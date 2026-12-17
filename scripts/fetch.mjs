@@ -46,13 +46,13 @@ const connectors = {
   // Instagram : un seul secret, IG_ACCESS_TOKEN. Le type de jeton décide du serveur interrogé :
   //  - jeton "IG..." (ancienne connexion Instagram) : graph.instagram.com, compte désigné par /me ;
   //  - jeton "EA..." (connexion unifiée de Meta, sans expiration) : graph.facebook.com, avec IG_USER_ID.
-  async instagram() {
+  async instagram({ known = new Set() } = {}) {
     const token = env.IG_ACCESS_TOKEN || env.META_PAGE_TOKEN;
     if (!token) return null;
     const fields = encodeURIComponent('id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,children{media_type,media_url,thumbnail_url}');
-    let res;
+    let url;
     if (token.startsWith('IG')) {
-      res = await getJSON(`https://graph.instagram.com/me/media?fields=${fields}&limit=50&access_token=${token}`);
+      url = `https://graph.instagram.com/me/media?fields=${fields}&limit=50&access_token=${token}`;
     } else {
       // L'identifiant du compte n'est pas un secret : il vient de config.json, ou de IG_USER_ID s'il est défini.
       const id = env.IG_USER_ID || (env.IG_ACCESS_TOKEN ? cfg.instagram_user_id : '');
@@ -60,7 +60,22 @@ const connectors = {
         if (!env.IG_ACCESS_TOKEN) return null;
         throw new Error('identifiant du compte Instagram manquant (instagram_user_id dans config.json)');
       }
-      res = await getJSON(meta(`${id}/media?fields=${fields}&limit=50&access_token=${token}`));
+      url = meta(`${id}/media?fields=${fields}&limit=50&access_token=${token}`);
+    }
+    // Rattrapage : après une interruption, on remonte page par page jusqu'à retrouver une publication
+    // déjà relayée, pour ne laisser aucun trou (8 pages au plus, soit 400 publications).
+    const res = { data: [] };
+    for (let page = 0; url && page < 8; page++) {
+      let batch;
+      try {
+        batch = await getJSON(url);
+      } catch (e) {
+        if (/API access blocked/.test(e.message)) throw new Error(`Meta bloque l'accès de l'application à Instagram ("API access blocked") : à débloquer sur developers.facebook.com, compte développeur et application Gingaaa Hub`);
+        throw e;
+      }
+      const data = batch.data || [];
+      res.data.push(...data);
+      url = !data.length || data.some((m) => known.has(String(m.id))) ? null : batch.paging?.next;
     }
     return (res.data || []).map((m) => {
       const first = m.children?.data?.[0];
@@ -167,7 +182,8 @@ export async function run({ only } = {}) {
     if (only && !only.includes(network)) continue;
     let posts;
     try {
-      posts = await connector();
+      const known = new Set(store.items.flatMap((i) => i.sources).filter((x) => x.network === network).map((x) => String(x.id)));
+      posts = await connector({ known });
     } catch (e) {
       report.push(`${network} : erreur (${e.message})`);
       continue;
